@@ -1,0 +1,391 @@
+/**
+ * PONG GAME ENGINE - REFACTORED & CHECHE-OPTIMIZED
+ * 
+ * Arquitectura modular de alto rendimiento, con temática ciber-glitch,
+ * aceleración progresiva y la esencia del Chamán Digital de Naucalpan.
+ * 
+ * Módulos: GameEngine (lógica) | Renderer (visuales) | InputHandler (controles)
+ */
+
+// ============================================================================
+// PALETA DE COLORES Y CONSTANTES DE MARCA
+// ============================================================================
+const THEME = {
+    background: '#0A0A0A',      // Matérico Negro (base del ciber-mundo)
+    primary: '#B8860B',         // Dorado Opaco (firma CheChe)
+    accent: '#00FFFF',          // Cian Digital (energía glitch)
+    secondary: '#1a0a2e',       // Fondo profundo
+    glowRed: 'rgba(139, 0, 0, 0.8)',    // Brillo de la rivalidad
+    glowCyan: 'rgba(0, 255, 255, 0.6)', // Brillo del impacto
+    textDark: '#222222'
+};
+
+const CONFIG = {
+    paddleWidth: 10,
+    paddleHeight: 80,
+    ballSize: 8,
+    ballMaxSpeed: 8,
+    playerSpeed: 6,
+    aiBaseSpeed: 4.5,
+    acceleration: 1.05, // +5% velocidad por choque
+    glitchDuration: 150
+};
+
+// ============================================================================
+// GESTOR DE ENTRADAS
+// ============================================================================
+class InputHandler {
+    constructor(canvas) {
+        this.canvas = canvas;
+        this.mouseY = canvas.height / 2;
+        this.keys = {};
+        this.setupListeners();
+    }
+
+    setupListeners() {
+        // Control por ratón
+        document.addEventListener('mousemove', (e) => {
+            const rect = this.canvas.getBoundingClientRect();
+            this.mouseY = e.clientY - rect.top;
+        }, { passive: true });
+
+        // Control por teclado
+        document.addEventListener('keydown', (e) => this.keys[e.key] = true);
+        document.addEventListener('keyup', (e) => this.keys[e.key] = false);
+    }
+
+    getMouseY() { return this.mouseY; }
+    isKeyPressed(key) { return this.keys[key] || false; }
+}
+
+// ============================================================================
+// ENTIDADES DEL JUEGO
+// ============================================================================
+class Paddle {
+    constructor(x, y, isPlayer, canvasHeight) {
+        this.x = x;
+        this.y = y;
+        this.width = CONFIG.paddleWidth;
+        this.height = CONFIG.paddleHeight;
+        this.speed = isPlayer ? CONFIG.playerSpeed : CONFIG.aiBaseSpeed;
+        this.canvasHeight = canvasHeight;
+        this.score = 0;
+        this.isPlayer = isPlayer;
+    }
+
+    updatePosition(targetY) {
+        this.y = Math.max(0, Math.min(targetY, this.canvasHeight - this.height));
+    }
+
+    getCenter() { return this.y + this.height / 2; }
+
+    getCollisionBox() {
+        return {
+            left: this.x,
+            right: this.x + this.width,
+            top: this.y,
+            bottom: this.y + this.height
+        };
+    }
+}
+
+class Ball {
+    constructor(canvasWidth, canvasHeight) {
+        this.x = canvasWidth / 2;
+        this.y = canvasHeight / 2;
+        this.dx = 0;
+        this.dy = 0;
+        this.size = CONFIG.ballSize;
+        this.maxSpeed = CONFIG.ballMaxSpeed;
+        this.canvasWidth = canvasWidth;
+        this.canvasHeight = canvasHeight;
+    }
+
+    update() {
+        this.x += this.dx;
+        this.y += this.dy;
+    }
+
+    handleWallCollision() {
+        if (this.y - this.size < 0) {
+            this.dy = -this.dy;
+            this.y = this.size;
+        } else if (this.y + this.size > this.canvasHeight) {
+            this.dy = -this.dy;
+            this.y = this.canvasHeight - this.size;
+        }
+    }
+
+    handlePaddleCollision(paddle, direction) {
+        const box = paddle.getCollisionBox();
+        const validDirection = (direction < 0 && this.dx < 0) || (direction > 0 && this.dx > 0);
+        if (!validDirection) return false;
+
+        const horizontalHit = direction < 0 
+            ? this.x - this.size < box.right 
+            : this.x + this.size > box.left;
+        const verticalHit = this.y > box.top && this.y < box.bottom;
+
+        if (!horizontalHit || !verticalHit) return false;
+
+        // Rebote y efecto de giro
+        this.dx = -this.dx;
+        this.x = direction < 0 ? box.right + this.size : box.left - this.size;
+        const hitOffset = (this.y - paddle.getCenter()) / (paddle.height / 2);
+        this.dy += hitOffset * 3;
+
+        // Aceleración progresiva
+        const currentSpeed = Math.hypot(this.dx, this.dy);
+        if (currentSpeed < this.maxSpeed) {
+            this.dx *= CONFIG.acceleration;
+            this.dy *= CONFIG.acceleration;
+        }
+        return true;
+    }
+
+    reset() {
+        this.x = this.canvasWidth / 2;
+        this.y = this.canvasHeight / 2;
+        this.dx = (Math.random() > 0.5 ? 1 : -1) * 5;
+        this.dy = (Math.random() - 0.5) * 6;
+    }
+
+    checkScoring() {
+        if (this.x - this.size < 0) return -1; // Punto para IA
+        if (this.x + this.size > this.canvasWidth) return 1; // Punto para jugador
+        return 0;
+    }
+}
+
+// ============================================================================
+// RENDERIZADOR DE EFECTOS VISUALES
+// ============================================================================
+class Renderer {
+    constructor(canvas, ctx) {
+        this.canvas = canvas;
+        this.ctx = ctx;
+        this.glitchActive = false;
+        this.glitchEnd = 0;
+    }
+
+    triggerGlitch() {
+        this.glitchActive = true;
+        this.glitchEnd = Date.now() + CONFIG.glitchDuration;
+    }
+
+    drawPaddle(paddle) {
+        const ctx = this.ctx;
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = THEME.glowRed;
+        ctx.fillStyle = THEME.primary;
+        ctx.fillRect(paddle.x, paddle.y, paddle.width, paddle.height);
+        ctx.strokeStyle = '#cc6666';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(paddle.x, paddle.y, paddle.width, paddle.height);
+        ctx.shadowBlur = 0;
+    }
+
+    drawBall(ball) {
+        const ctx = this.ctx;
+        ctx.shadowBlur = 20;
+        ctx.shadowColor = THEME.glowCyan;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, ball.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, ball.size * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+    }
+
+    drawArena() {
+        const ctx = this.ctx;
+        // Fondo con gradiente
+        const bgGradient = ctx.createLinearGradient(0, 0, 0, this.canvas.height);
+        bgGradient.addColorStop(0, THEME.background);
+        bgGradient.addColorStop(0.5, THEME.secondary);
+        bgGradient.addColorStop(1, THEME.background);
+        ctx.fillStyle = bgGradient;
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+        // Línea central
+        ctx.strokeStyle = 'rgba(139, 0, 0, 0.3)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(this.canvas.width / 2, 0);
+        ctx.lineTo(this.canvas.width / 2, this.canvas.height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Bordes
+        ctx.strokeStyle = 'rgba(139, 0, 0, 0.5)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 0); ctx.lineTo(this.canvas.width, 0); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, this.canvas.height); ctx.lineTo(this.canvas.width, this.canvas.height); ctx.stroke();
+    }
+
+    applyGlitch() {
+        if (!this.glitchActive || Date.now() > this.glitchEnd) {
+            this.glitchActive = false;
+            return;
+        }
+        const strength = Math.random() * 3;
+        this.ctx.fillStyle = `rgba(0, 255, 255, ${0.1 + Math.random() * 0.2})`;
+        this.ctx.fillRect(Math.random() * this.canvas.width, Math.random() * this.canvas.height, this.canvas.width, strength);
+    }
+
+    render(ball, player, ai) {
+        this.drawArena();
+        this.drawPaddle(player);
+        this.drawPaddle(ai);
+        this.drawBall(ball);
+        this.applyGlitch();
+    }
+
+    updateScore(element, value) {
+        element.textContent = value;
+        element.style.color = THEME.primary;
+        element.style.textShadow = `0 0 10px ${THEME.accent}`;
+    }
+
+    updateStatus(element, text) {
+        element.textContent = text;
+        element.style.color = THEME.accent;
+    }
+}
+
+// ============================================================================
+// MOTOR PRINCIPAL DEL JUEGO
+// ============================================================================
+class GameEngine {
+    constructor(canvasId) {
+        this.canvas = document.getElementById(canvasId);
+        this.ctx = this.canvas.getContext('2d');
+        this.input = new InputHandler(this.canvas);
+        this.renderer = new Renderer(this.canvas, this.ctx);
+        
+        // Crear entidades
+        this.player = new Paddle(
+            10, this.canvas.height/2 - CONFIG.paddleHeight/2, 
+            true, this.canvas.height
+        );
+        this.ai = new Paddle(
+            this.canvas.width - CONFIG.paddleWidth - 10, 
+            this.canvas.height/2 - CONFIG.paddleHeight/2, 
+            false, this.canvas.height
+        );
+        this.ball = new Ball(this.canvas.width, this.canvas.height);
+
+        this.isRunning = false;
+        this.setupUI();
+        this.startLoop();
+    }
+
+    setupUI() {
+        this.playerScore = document.getElementById('playerScore');
+        this.aiScore = document.getElementById('computerScore');
+        this.statusText = document.getElementById('statusText');
+        this.startBtn = document.getElementById('startBtn');
+        this.resetBtn = document.getElementById('resetBtn');
+
+        this.startBtn.addEventListener('click', () => this.toggleGame());
+        this.resetBtn.addEventListener('click', () => this.resetGame());
+        this.renderer.updateStatusDisplay(this.statusText, '🔮 Listo para jugar, Rey CheChe...');
+    }
+
+    toggleGame() {
+        this.isRunning = !this.isRunning;
+        if (this.isRunning) {
+            this.startBtn.textContent = 'Pausar';
+            this.renderer.updateStatusDisplay(this.statusText, '⚡ La energía ciber fluye... ¡A jugar!');
+            if (this.ball.dx === 0) this.ball.reset();
+        } else {
+            this.startBtn.textContent = 'Reanudar';
+            this.renderer.updateStatusDisplay(this.statusText, '⏸️ Pausado - El chamán descansa un momento');
+        }
+    }
+
+    resetGame() {
+        this.isRunning = false;
+        this.player.score = this.ai.score = 0;
+        this.player.updatePosition(this.canvas.height/2 - CONFIG.paddleHeight/2);
+        this.ai.updatePosition(this.canvas.height/2 - CONFIG.paddleHeight/2);
+        this.ball.reset();
+        this.ball.dx = this.ball.dy = 0;
+        
+        this.renderer.updateScore(this.playerScore, 0);
+        this.renderer.updateScore(this.aiScore, 0);
+        this.renderer.updateStatusDisplay(this.statusText, '🔄 Reiniciado - Listo para otra partida');
+        this.startBtn.textContent = 'Iniciar';
+    }
+
+    updatePlayer() {
+        const mouseY = this.input.getMouseY();
+        if (mouseY > 0 && mouseY < this.canvas.height) {
+            this.player.updatePosition(mouseY - CONFIG.paddleHeight/2);
+        }
+        if (this.input.isKeyPressed('ArrowUp')) {
+            this.player.updatePosition(this.player.y - this.player.speed);
+        }
+        if (this.input.isKeyPressed('ArrowDown')) {
+            this.player.updatePosition(this.player.y + this.player.speed);
+        }
+    }
+
+    updateAI() {
+        const targetY = this.ball.y - CONFIG.paddleHeight/2;
+        const diff = this.ai.getCenter() - this.ball.y;
+        // Dificultad adaptativa: mejor cuando va ganando
+        const difficulty = this.ai.score > this.player.score ? 1.1 : 1;
+        const moveSpeed = this.ai.speed * difficulty;
+        
+        if (Math.abs(diff) > 15) {
+            this.ai.updatePosition(this.ai.y - Math.sign(diff) * moveSpeed);
+        }
+    }
+
+    updatePhysics() {
+        this.ball.update();
+        this.ball.handleWallCollision();
+        
+        if (this.ball.handlePaddleCollision(this.player, -1)) this.renderer.triggerGlitch();
+        if (this.ball.handlePaddleCollision(this.ai, 1)) this.renderer.triggerGlitch();
+
+        const score = this.ball.checkScoring();
+        if (score === -1) {
+            this.ai.score++;
+            this.renderer.updateScore(this.aiScore, this.ai.score);
+            this.renderer.updateStatusDisplay(this.statusText, '🤖 La máquina se lleva este punto...');
+            this.ball.reset();
+        } else if (score === 1) {
+            this.player.score++;
+            this.renderer.updateScore(this.playerScore, this.player.score);
+            this.renderer.updateStatusDisplay(this.statusText, '🏆 ¡Punto para el Rey CheChe!');
+            this.ball.reset();
+        }
+    }
+
+    gameLoop = () => {
+        if (this.isRunning) {
+            this.updatePlayer();
+            this.updateAI();
+            this.updatePhysics();
+        }
+        this.renderer.render(this.ball, this.player, this.ai);
+        requestAnimationFrame(this.gameLoop);
+    }
+
+    startLoop() {
+        requestAnimationFrame(this.gameLoop);
+    }
+}
+
+// INICIALIZACIÓN
+document.addEventListener('DOMContentLoaded', () => {
+    window.cheChePong = new GameEngine('pongCanvas');
+});
